@@ -53,3 +53,11 @@ If you cannot change the server, use the Node-based `npm run smoke`, or wait for
 2. **Chat with bring-your-own key.** Talk to your MCP tools through an LLM, with a key you paste in. The key stays in the browser.
 3. **Optional proxy with SSRF guards.** For servers without CORS. Opt-in, with blocks on private and internal addresses.
 4. **Shareable links.** Links that prefill a server and a tool call.
+
+## Deploy
+
+Hosted on Cloudflare as a Worker with static assets, at https://mcp-test.uft1.com. Config is in `wrangler.jsonc`.
+
+```sh
+npm run deploy   # builds, then runs wrangler deploy (needs wrangler login)
+```

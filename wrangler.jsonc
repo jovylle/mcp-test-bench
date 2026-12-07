@@ -1,0 +1,6 @@
+{
+  "name": "mcp-test-bench",
+  "compatibility_date": "2026-11-01",
+  "assets": { "directory": "./dist" },
+  "routes": [{ "pattern": "mcp-test.uft1.com", "custom_domain": true }]
+}
