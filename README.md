@@ -22,17 +22,11 @@ npm run smoke    # node check against a running MCP server
 
 `dist/` is plain static files. Any static host can serve it.
 
-### Try the demo
+### Try it without a server of your own
 
-The demo server is `silly-mcp`:
+The page lists public servers that need no sign-in, with a one-click "Try it" that connects and opens an example call: DeepWiki, Microsoft Learn, GitMCP and Cloudflare Docs. They are third-party services, so a call goes from the visitor's browser straight to them. The list is in `src/samples.ts`.
 
-```sh
-cd ~/foreAcn/lab/silly-mcp
-npm install
-npm start        # serves http://localhost:3000/mcp
-```
-
-Connect to `http://localhost:3000/mcp`. `npm run smoke` connects to that URL, lists the tools and calls `magic_8ball`. Set `MCP_URL` to test another server.
+To test against a local server, `silly-mcp` works (`npm start` there serves `http://localhost:3000/mcp` and sends CORS headers). `npm run smoke` connects to that URL, lists the tools and calls `magic_8ball`. Set `MCP_URL` to point the smoke test at another server.
 
 ## The CORS limit
 

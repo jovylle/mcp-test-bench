@@ -16,10 +16,14 @@ try {
   console.log(`connected: ${session.serverName} v${session.serverVersion}`);
   console.log(`tools (${session.tools.length}): ${session.tools.map((t) => t.name).join(", ")}`);
 
-  if (!session.tools.some((t) => t.name === "magic_8ball")) throw new Error("magic_8ball not found");
-  const result = await session.client.callTool({ name: "magic_8ball", arguments: {} });
-  console.log("magic_8ball ->", JSON.stringify(result));
-  if (result.isError) throw new Error("magic_8ball returned isError");
+  // Call magic_8ball when it exists (silly-mcp). For other servers, listing the tools is the check.
+  if (session.tools.some((t) => t.name === "magic_8ball")) {
+    const result = await session.client.callTool({ name: "magic_8ball", arguments: {} });
+    console.log("magic_8ball ->", JSON.stringify(result));
+    if (result.isError) throw new Error("magic_8ball returned isError");
+  } else if (!process.env.MCP_URL) {
+    throw new Error("magic_8ball not found");
+  }
 
   await session.close();
   console.log("OK");

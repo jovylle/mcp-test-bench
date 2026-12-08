@@ -5,6 +5,7 @@ import { classifyError } from "./errors";
 import { connectMcp, type LogEntry, type Session } from "./client";
 import { buildArguments, schemaToForm, type Field, type FormModel } from "./schema";
 import { badgesFor, needsConfirmation } from "./tool-meta";
+import { SAMPLES, type Sample } from "./samples";
 import type { Prompt, Resource, Tool } from "@modelcontextprotocol/sdk/types.js";
 
 const app = document.getElementById("app") as HTMLElement;
@@ -97,11 +98,13 @@ function fieldInput(f: Field): HTMLInputElement | HTMLSelectElement | HTMLTextAr
   }
 }
 
-function toolCard(tool: Tool): HTMLElement {
+function toolCard(tool: Tool, hint?: Sample["tryTool"]): HTMLElement {
+  const prefill = hint && hint.tool === tool.name ? hint.args : undefined;
   const model: FormModel = schemaToForm(tool.inputSchema);
   const inputs = new Map<string, HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>();
   const fieldRows = model.fields.map((f) => {
     const input = fieldInput(f);
+    if (prefill?.[f.name] !== undefined) input.value = prefill[f.name] as string;
     inputs.set(f.name, input);
     return h(
       "label",
@@ -165,7 +168,7 @@ function toolCard(tool: Tool): HTMLElement {
 
   return h(
     "details",
-    { class: "card" },
+    { class: "card", open: prefill !== undefined },
     h("summary", {}, h("strong", {}, tool.name), ...badges, unmarked ? h("span", { class: "badge warn" }, "asks to confirm") : null),
     tool.description ? h("p", { class: "desc" }, tool.description) : null,
     form,
@@ -227,10 +230,10 @@ function section(title: string, items: HTMLElement[], emptyText: string): HTMLEl
   return h("section", {}, h("h2", {}, `${title} (${items.length})`), ...(items.length ? items : [h("p", { class: "hint" }, emptyText)]));
 }
 
-function renderSession(s: Session) {
+function renderSession(s: Session, hint?: Sample["tryTool"]) {
   results.replaceChildren(
     h("div", { class: "server" }, h("strong", {}, s.serverName), h("span", {}, ` v${s.serverVersion}`), h("button", { type: "button", class: "link", onclick: disconnect }, "Disconnect")),
-    section("Tools", s.tools.map(toolCard), "This server offers no tools."),
+    section("Tools", s.tools.map((t) => toolCard(t, hint)), "This server offers no tools."),
     section("Resources", s.resources.map(resourceCard), "This server offers no resources."),
     section("Prompts", s.prompts.map(promptCard), "This server offers no prompts."),
   );
@@ -244,8 +247,7 @@ async function disconnect() {
   await s?.close().catch(() => {});
 }
 
-async function onConnect(e: Event) {
-  e.preventDefault();
+async function connect(hint?: Sample["tryTool"]) {
   const check = validateServerUrl(urlInput.value);
   if (!check.ok) return showStatus("error", "Check the URL", check.reason);
 
@@ -258,7 +260,7 @@ async function onConnect(e: Event) {
     await session?.close().catch(() => {});
     session = await connectMcp({ url: check.url, token: tokenInput.value.trim() || undefined, onLog: addLog });
     showStatus("ok", `Connected to ${session.serverName} v${session.serverVersion}`);
-    renderSession(session);
+    renderSession(session, hint);
   } catch (err) {
     session = undefined;
     const c = classifyError(err);
@@ -268,21 +270,55 @@ async function onConnect(e: Event) {
   }
 }
 
+function sampleCard(sample: Sample): HTMLElement {
+  return h(
+    "li",
+    { class: "sample" },
+    h("div", {}, h("strong", {}, sample.name), h("small", {}, ` by ${sample.by}`), h("p", { class: "desc" }, sample.blurb), h("code", {}, sample.url)),
+    h(
+      "button",
+      {
+        type: "button",
+        onclick: () => {
+          urlInput.value = sample.url;
+          tokenInput.value = "";
+          void connect(sample.tryTool);
+        },
+      },
+      "Try it",
+    ),
+  );
+}
+
 app.append(
   h(
-    "details",
-    { class: "demo" },
-    h("summary", {}, "Try the demo"),
-    h("p", {}, "No server of your own? Run the silly demo server on this computer:"),
-    h("pre", {}, "cd ~/foreAcn/lab/silly-mcp\nnpm install\nnpm start"),
-    h("p", {}, "Then connect to ", h("code", {}, "http://localhost:3000/mcp"), ". The demo server sends CORS headers, so the browser allows it."),
+    "section",
+    { class: "samples" },
+    h("h2", {}, "Try a public server"),
+    h("p", { class: "hint" }, "No sign-in needed. Press Try it to connect and open an example call. Your browser talks to these servers directly, and each is run by a third party."),
+    h("ul", {}, ...SAMPLES.map(sampleCard)),
   ),
+  h("h2", {}, "Test your own server"),
   h(
     "form",
-    { class: "connect", onsubmit: onConnect },
-    h("label", {}, "Server URL", urlInput),
-    h("label", {}, "Bearer token", tokenInput),
+    { class: "connect", onsubmit: (e) => { e.preventDefault(); void connect(); } },
+    h("label", {}, "Server URL (Streamable HTTP)", urlInput),
+    h("label", {}, "Bearer token (optional)", tokenInput),
     connectBtn,
+  ),
+  h(
+    "details",
+    { class: "help" },
+    h("summary", {}, "Can't connect?"),
+    h("p", {}, "Your server must allow requests from web pages (CORS). It needs to:"),
+    h(
+      "ul",
+      {},
+      h("li", {}, "send ", h("code", {}, "Access-Control-Allow-Origin"), " and answer the OPTIONS preflight with a 2xx status"),
+      h("li", {}, "allow the headers ", h("code", {}, "Content-Type, Accept, Authorization, Mcp-Protocol-Version, Mcp-Session-Id")),
+      h("li", {}, "expose the header ", h("code", {}, "Mcp-Session-Id")),
+    ),
+    h("p", {}, "Servers on ", h("code", {}, "http://localhost"), " work too, once they send those headers. Remote servers must use https."),
   ),
   status,
   results,

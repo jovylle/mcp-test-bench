@@ -20,7 +20,7 @@ code { background: rgba(127, 127, 127, 0.12); padding: 0 0.25rem; border-radius:
 .status.info { background: rgba(127, 127, 127, 0.12); }
 .output { padding: 0.4rem 0.6rem; border-radius: 6px; margin-top: 0.5rem; }
 .output:empty { display: none; }
-.card, .demo, .log { border: 1px solid rgba(127, 127, 127, 0.4); border-radius: 8px; padding: 0.5rem 0.8rem; margin: 0.5rem 0; }
+.card, .help, .log { border: 1px solid rgba(127, 127, 127, 0.4); border-radius: 8px; padding: 0.5rem 0.8rem; margin: 0.5rem 0; }
 summary { cursor: pointer; display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; }
 .desc, .hint { opacity: 0.8; margin: 0.3rem 0; font-size: 0.92rem; font-weight: 400; }
 .field { margin: 0.6rem 0; }
@@ -34,3 +34,10 @@ summary { cursor: pointer; display: flex; flex-wrap: wrap; gap: 0.4rem; align-it
 .server { margin-top: 1rem; font-size: 1.1rem; }
 .log-entry summary { font-family: ui-monospace, monospace; font-size: 0.85rem; }
 footer { margin-top: 2rem; font-size: 0.85rem; opacity: 0.7; }
+
+.samples ul { list-style: none; padding: 0; display: grid; gap: 0.5rem; margin: 0.5rem 0; }
+.sample { display: flex; gap: 1rem; justify-content: space-between; align-items: center; border: 1px solid rgba(127, 127, 127, 0.4); border-radius: 8px; padding: 0.6rem 0.8rem; }
+.sample p { margin: 0.2rem 0; }
+.sample code { font-size: 0.8rem; word-break: break-all; }
+.help { margin: 0.5rem 0; }
+h2 { margin-bottom: 0.3rem; }

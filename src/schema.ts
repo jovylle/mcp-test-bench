@@ -41,6 +41,12 @@ export function fieldFromSchema(name: string, schema: unknown, required: boolean
     return { ...base, kind: "enum", enumValues: s.enum as string[] };
   }
 
+  // A union that includes a plain string (for example string or array of strings) is shown as a text box.
+  const union = [s.anyOf, s.oneOf].find(Array.isArray) as unknown[] | undefined;
+  if (union?.some((b) => isObject(b) && b.type === "string" && b.enum === undefined)) {
+    return { ...base, kind: "string" };
+  }
+
   const bounds = {
     ...(typeof s.minimum === "number" ? { minimum: s.minimum } : {}),
     ...(typeof s.maximum === "number" ? { maximum: s.maximum } : {}),

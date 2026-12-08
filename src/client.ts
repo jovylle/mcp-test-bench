@@ -1,5 +1,6 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { CfWorkerJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/cfworker";
 import type { JSONRPCMessage, Prompt, Resource, Tool } from "@modelcontextprotocol/sdk/types.js";
 
 export interface LogEntry {
@@ -57,7 +58,11 @@ async function listAll<T>(page: (cursor?: string) => Promise<{ items: T[]; next?
 /** Connect, then list tools, resources and prompts. Lists the server does not support come back empty. */
 export async function connectMcp(opts: ConnectOptions): Promise<Session> {
   const transport = new LoggingTransport(opts.url, opts.token, opts.onLog ?? (() => {}));
-  const client = new Client({ name: "mcp-test-bench", version: "0.1.0" }, { capabilities: {} });
+  // The default validator (Ajv) builds code with eval, which the page's CSP forbids. This one does not.
+  const client = new Client(
+    { name: "mcp-test-bench", version: "0.1.0" },
+    { capabilities: {}, jsonSchemaValidator: new CfWorkerJsonSchemaValidator() },
+  );
   await client.connect(transport);
 
   const caps = client.getServerCapabilities() ?? {};

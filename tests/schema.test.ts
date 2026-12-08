@@ -26,7 +26,7 @@ describe("schemaToForm", () => {
     expect(kind("loud")).toBe("boolean");
     expect(kind("mode")).toBe("enum");
     expect(kind("tags")).toBe("json");
-    expect(kind("either")).toBe("json");
+    expect(kind("either")).toBe("string");
   });
   it("keeps required flags, descriptions, enum values and bounds", () => {
     expect(model.fields.find((f) => f.name === "name")).toMatchObject({ required: true, description: "Who" });
@@ -39,6 +39,16 @@ describe("schemaToForm", () => {
   it("falls back to whole-object JSON when no properties are declared but input is open", () => {
     expect(schemaToForm({ type: "object", additionalProperties: true }).wholeObjectJson).toBe(true);
     expect(schemaToForm(undefined).wholeObjectJson).toBe(false);
+  });
+  it("shows a union that includes a string as a text box, and other unions as JSON", () => {
+    const m = schemaToForm({
+      type: "object",
+      properties: {
+        repo: { anyOf: [{ type: "string" }, { type: "array", items: { type: "string" } }] },
+        mix: { anyOf: [{ type: "number" }, { type: "boolean" }] },
+      },
+    });
+    expect(m.fields.map((f) => f.kind)).toEqual(["string", "json"]);
   });
   it("treats non-string enums as raw JSON", () => {
     expect(schemaToForm({ type: "object", properties: { n: { enum: [1, 2] } } }).fields[0]?.kind).toBe("json");
