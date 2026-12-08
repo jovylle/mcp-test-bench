@@ -1,20 +1,34 @@
 import "./style.css";
 import { h, json } from "./dom";
 import { validateServerUrl } from "./url";
-import { classifyError } from "./errors";
 import { classifyAndDiagnose } from "./diagnose";
-import { formatMs, verdictForConnected, verdictForFailure } from "./health";
-import { clientSnippets } from "./snippets";
+import { verdictForFailure } from "./health";
 import { connectMcp, type LogEntry, type Session } from "./client";
-import { buildArguments, schemaToForm, type Field, type FormModel } from "./schema";
-import { badgesFor, needsConfirmation } from "./tool-meta";
+import { lintTools, type Finding } from "./lint";
 import { SAMPLES, type Sample } from "./samples";
-import type { Prompt, Resource, Tool } from "@modelcontextprotocol/sdk/types.js";
+import type { TestResult } from "./autotest";
+import type { Ctx } from "./ui/ctx";
+import { copyButton } from "./ui/copy";
+import { toolCard, type Hint } from "./ui/tool-card";
+import { checksPanel, healthPanel, promptCard, reportBar, resourceCard, snippetsPanel, testPanel } from "./ui/panels";
 
 const app = document.getElementById("app") as HTMLElement;
 
 let session: Session | undefined;
+let connectedUrl = "";
+let usesToken = false;
+let findings: Finding[] = [];
+let testResults: TestResult[] | undefined;
 const logEntries: LogEntry[] = [];
+
+const ctx: Ctx = {
+  session: () => {
+    if (!session) throw new Error("Not connected");
+    return session;
+  },
+  url: () => connectedUrl,
+  usesToken: () => usesToken,
+};
 
 const urlInput = h("input", {
   type: "url",
@@ -24,13 +38,8 @@ const urlInput = h("input", {
   spellcheck: "false",
   required: true,
 });
-const tokenInput = h("input", {
-  type: "password",
-  id: "token",
-  placeholder: "optional bearer token (kept in memory only)",
-  autocomplete: "off",
-});
-const connectBtn = h("button", { type: "submit" }, "Connect");
+const tokenInput = h("input", { type: "password", id: "token", placeholder: "optional, kept in memory only", autocomplete: "off" });
+const connectBtn = h("button", { type: "submit", class: "primary" }, "Connect");
 const status = h("div", { class: "status", role: "status", "aria-live": "polite" });
 const results = h("div", { class: "results" });
 const logBody = h("div", { class: "log-body" });
@@ -41,251 +50,87 @@ if (prefill) urlInput.value = prefill;
 
 function showStatus(kind: "info" | "error" | "ok", title: string, message = "") {
   status.className = `status ${kind}`;
-  status.replaceChildren(...[h("strong", {}, title), ...(message ? [h("p", {}, message)] : [])]);
+  status.replaceChildren(h("strong", {}, title), ...(message ? [h("p", {}, message)] : []));
 }
 
 function addLog(entry: LogEntry) {
   logEntries.push(entry);
+  const m = entry.message as { method?: string; id?: unknown; error?: unknown };
+  const what = [m.method ?? (m.error ? "error" : "result"), m.id !== undefined ? `#${String(m.id)}` : ""].join(" ").trim();
   logBody.append(
     h(
       "details",
       { class: `log-entry ${entry.direction}` },
-      h("summary", {}, `${entry.at.slice(11, 23)}  ${entry.direction === "request" ? "→ request" : "← response"}  ${summaryOf(entry)}`),
+      h("summary", {}, `${entry.at.slice(11, 23)}  ${entry.direction === "request" ? "→" : "←"}  ${what}`),
       h("pre", {}, json(entry.message)),
     ),
   );
+  const count = document.getElementById("log-count");
+  if (count) count.textContent = String(logEntries.length);
 }
 
-function summaryOf(e: LogEntry): string {
-  const m = e.message as { method?: string; id?: unknown; error?: unknown };
-  return [m.method ?? (m.error ? "error" : "result"), m.id !== undefined ? `#${String(m.id)}` : ""].join(" ").trim();
-}
-
-function describeFailure(err: unknown, into: HTMLElement) {
-  const c = classifyError(err);
-  into.className = "output error";
-  into.replaceChildren(h("strong", {}, c.title), h("p", {}, c.message));
-}
-
-function fieldInput(f: Field): HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement {
-  const id = `f-${Math.random().toString(36).slice(2)}`;
-  switch (f.kind) {
-    case "enum": {
-      const sel = h("select", { id }, ...(f.required ? [] : [h("option", { value: "" }, "(unset)")]), ...f.enumValues!.map((v) => h("option", { value: v }, v)));
-      sel.value = f.defaultValue ?? (f.required ? f.enumValues![0]! : "");
-      return sel;
+function renderTabs(s: Session, hint?: Hint) {
+  const toolList = h("div", { class: "card-list" });
+  const filter = h("input", { type: "search", placeholder: `Filter ${s.tools.length} tools by name or description`, "aria-label": "Filter tools" });
+  const empty = h("p", { class: "hint", hidden: true }, "No tool matches.");
+  const cards = s.tools.map((t) => ({ tool: t, el: toolCard(ctx, t, findings, hint) }));
+  toolList.append(...cards.map((c) => c.el));
+  filter.addEventListener("input", () => {
+    const q = filter.value.trim().toLowerCase();
+    let shown = 0;
+    for (const c of cards) {
+      const hit = !q || c.tool.name.toLowerCase().includes(q) || (c.tool.description ?? "").toLowerCase().includes(q);
+      c.el.hidden = !hit;
+      if (hit) shown++;
     }
-    case "boolean": {
-      const sel = h("select", { id }, h("option", { value: "" }, "(unset)"), h("option", { value: "true" }, "true"), h("option", { value: "false" }, "false"));
-      sel.value = f.defaultValue ?? "";
-      return sel;
-    }
-    case "number":
-    case "integer": {
-      const i = h("input", { id, type: "number", step: f.kind === "integer" ? "1" : "any" });
-      if (f.minimum !== undefined) i.min = String(f.minimum);
-      if (f.maximum !== undefined) i.max = String(f.maximum);
-      i.value = f.defaultValue ?? "";
-      return i;
-    }
-    case "json": {
-      const t = h("textarea", { id, rows: "3", spellcheck: "false", placeholder: "JSON value" });
-      t.value = f.defaultValue ?? "";
-      return t;
-    }
-    default: {
-      const i = h("input", { id, type: "text" });
-      i.value = f.defaultValue ?? "";
-      return i;
-    }
-  }
-}
-
-function toolCard(tool: Tool, hint?: Sample["tryTool"]): HTMLElement {
-  const prefill = hint && hint.tool === tool.name ? hint.args : undefined;
-  const model: FormModel = schemaToForm(tool.inputSchema);
-  const inputs = new Map<string, HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>();
-  const fieldRows = model.fields.map((f) => {
-    const input = fieldInput(f);
-    if (prefill?.[f.name] !== undefined) input.value = prefill[f.name] as string;
-    inputs.set(f.name, input);
-    return h(
-      "label",
-      { class: "field" },
-      h("span", { class: "field-name" }, f.name, f.required ? h("em", {}, " *") : null, h("small", {}, ` ${f.kind}`)),
-      f.description ? h("span", { class: "hint" }, f.description) : null,
-      input,
-      h("span", { class: "field-error", "data-error-for": f.name }),
-    );
+    empty.hidden = shown !== 0;
   });
-  const wholeBox = model.wholeObjectJson
-    ? h("textarea", { rows: "4", spellcheck: "false", placeholder: '{"key": "value"}', "aria-label": "Arguments as JSON" })
-    : null;
 
-  const output = h("div", { class: "output" });
-  const callBtn = h("button", { type: "submit" }, "Call tool");
-  const badges = badgesFor(tool.annotations).map((b) => h("span", { class: `badge ${b.tone}` }, b.label));
-  const unmarked = tool.annotations?.readOnlyHint !== true;
-
-  const form = h(
-    "form",
-    {
-      onsubmit: async (e) => {
-        e.preventDefault();
-        form.querySelectorAll(".field-error").forEach((n) => (n.textContent = ""));
-        const values: Record<string, string> = {};
-        for (const [name, el] of inputs) values[name] = el.value;
-        const built = buildArguments(model, values, wholeBox?.value ?? "");
-        if (!built.ok) {
-          for (const [name, msg] of Object.entries(built.errors)) {
-            const slot = form.querySelector(`[data-error-for="${CSS.escape(name)}"]`);
-            if (slot) slot.textContent = msg;
-          }
-          output.className = "output error";
-          output.replaceChildren(h("strong", {}, "Fix the highlighted fields."), ...(built.errors["(arguments)"] ? [h("p", {}, built.errors["(arguments)"])] : []));
-          return;
-        }
-        if (needsConfirmation(tool.annotations)) {
-          const why = tool.annotations?.destructiveHint ? "It is marked destructive." : "It is not marked read-only, so it may change something.";
-          if (!confirm(`Call "${tool.name}" on this server?\n${why}`)) return;
-        }
-        callBtn.disabled = true;
-        output.className = "output";
-        output.replaceChildren(h("em", {}, "Calling…"));
-        try {
-          const result = await session!.client.callTool({ name: tool.name, arguments: built.args });
-          output.className = `output ${result.isError ? "error" : "ok"}`;
-          output.replaceChildren(h("pre", {}, json(result)));
-        } catch (err) {
-          describeFailure(err, output);
-        } finally {
-          callBtn.disabled = false;
-        }
-      },
-    },
-    ...fieldRows,
-    wholeBox ? h("label", { class: "field" }, h("span", { class: "field-name" }, "Arguments (JSON)"), wholeBox, h("span", { class: "field-error", "data-error-for": "(arguments)" })) : null,
-    model.fields.length === 0 && !wholeBox ? h("p", { class: "hint" }, "This tool takes no arguments.") : null,
-    callBtn,
-  );
-
-  return h(
-    "details",
-    { class: "card", open: prefill !== undefined },
-    h("summary", {}, h("strong", {}, tool.name), ...badges, unmarked ? h("span", { class: "badge warn" }, "asks to confirm") : null),
-    tool.description ? h("p", { class: "desc" }, tool.description) : null,
-    form,
-    output,
-  );
-}
-
-function resourceCard(r: Resource): HTMLElement {
-  const output = h("div", { class: "output" });
-  const btn = h("button", {
-    type: "button",
-    onclick: async () => {
-      btn.disabled = true;
-      output.replaceChildren(h("em", {}, "Reading…"));
-      try {
-        const res = await session!.client.readResource({ uri: r.uri });
-        output.className = "output ok";
-        output.replaceChildren(h("pre", {}, json(res)));
-      } catch (err) {
-        describeFailure(err, output);
-      } finally {
-        btn.disabled = false;
-      }
-    },
-  }, "Read");
-  return h("details", { class: "card" }, h("summary", {}, h("strong", {}, r.name), h("small", {}, ` ${r.uri}`)), r.description ? h("p", { class: "desc" }, r.description) : null, btn, output);
-}
-
-function promptCard(p: Prompt): HTMLElement {
-  const output = h("div", { class: "output" });
-  const argInputs = new Map<string, HTMLInputElement>();
-  const rows = (p.arguments ?? []).map((a) => {
-    const i = h("input", { type: "text" });
-    argInputs.set(a.name, i);
-    return h("label", { class: "field" }, h("span", { class: "field-name" }, a.name, a.required ? h("em", {}, " *") : null), a.description ? h("span", { class: "hint" }, a.description) : null, i);
-  });
-  const btn = h("button", { type: "submit" }, "Get prompt");
-  const form = h("form", {
-    onsubmit: async (e) => {
-      e.preventDefault();
-      const args: Record<string, string> = {};
-      for (const [k, el] of argInputs) if (el.value !== "") args[k] = el.value;
-      btn.disabled = true;
-      try {
-        const res = await session!.client.getPrompt({ name: p.name, arguments: args });
-        output.className = "output ok";
-        output.replaceChildren(h("pre", {}, json(res)));
-      } catch (err) {
-        describeFailure(err, output);
-      } finally {
-        btn.disabled = false;
-      }
-    },
-  }, ...rows, btn);
-  return h("details", { class: "card" }, h("summary", {}, h("strong", {}, p.name)), p.description ? h("p", { class: "desc" }, p.description) : null, form, output);
-}
-
-function healthPanel(s: Session): HTMLElement {
-  const v = verdictForConnected(s.tools.length, s.health.pingMs === undefined);
-  const row = (step: string, result: string) => h("tr", {}, h("th", { scope: "row" }, step), h("td", {}, result));
-  return h(
-    "section",
-    { class: "health" },
-    h("h2", {}, "Health check"),
-    h("p", {}, h("span", { class: `verdict ${v.verdict}` }, v.label), ` ${v.detail}`),
-    h(
-      "table",
-      {},
-      row("initialize", `${formatMs(s.health.initializeMs)}${s.health.protocolVersion ? `, protocol ${s.health.protocolVersion}` : ""}`),
-      row("ping", s.health.pingMs !== undefined ? formatMs(s.health.pingMs) : `failed: ${s.health.pingError ?? "no reply"}`),
-      row("list", `${formatMs(s.health.listMs)}, ${s.tools.length} tools, ${s.resources.length} resources, ${s.prompts.length} prompts`),
-      row("capabilities", s.health.capabilities.join(", ") || "none declared"),
-      row("session", s.health.sessionId ? "the server uses sessions" : "stateless (no session id)"),
-    ),
-  );
-}
-
-function snippetsPanel(s: Session, url: string, usesToken: boolean): HTMLElement {
-  return h(
-    "details",
-    { class: "card" },
-    h("summary", {}, h("strong", {}, "Use this server in your client")),
-    usesToken ? h("p", { class: "hint" }, "Your token is not included. Replace YOUR_TOKEN.") : null,
-    ...clientSnippets(s.serverName, url, usesToken).map((sn) => {
-      const copy = h("button", {
-        type: "button",
-        onclick: async () => {
-          try {
-            await navigator.clipboard.writeText(sn.text);
-            copy.textContent = "Copied";
-          } catch {
-            copy.textContent = "Select and copy by hand";
-          }
-          setTimeout(() => (copy.textContent = "Copy"), 1500);
-        },
-      }, "Copy");
-      return h("div", { class: "snippet" }, h("div", { class: "snippet-head" }, h("strong", {}, sn.label), h("small", {}, ` ${sn.hint}`), copy), h("pre", {}, sn.text));
-    }),
-  );
-}
-
-function section(title: string, items: HTMLElement[], emptyText: string): HTMLElement {
-  return h("section", {}, h("h2", {}, `${title} (${items.length})`), ...(items.length ? items : [h("p", { class: "hint" }, emptyText)]));
-}
-
-function renderSession(s: Session, url: string, usesToken: boolean, hint?: Sample["tryTool"]) {
-  results.replaceChildren(
-    h("div", { class: "server" }, h("strong", {}, s.serverName), h("span", {}, ` v${s.serverVersion}`), h("button", { type: "button", class: "link", onclick: disconnect }, "Disconnect")),
+  const overview = h(
+    "div",
+    {},
     healthPanel(s),
-    section("Tools", s.tools.map((t) => toolCard(t, hint)), "This server offers no tools."),
-    section("Resources", s.resources.map(resourceCard), "This server offers no resources."),
-    section("Prompts", s.prompts.map(promptCard), "This server offers no prompts."),
-    snippetsPanel(s, url, usesToken),
+    checksPanel(s, findings),
+    testPanel(s, (r) => (testResults = r)),
+    reportBar(s, ctx, () => findings, () => testResults),
+    snippetsPanel(s, connectedUrl, usesToken),
   );
+  const tabs: { id: string; label: string; count?: number; body: HTMLElement }[] = [
+    { id: "overview", label: "Overview", body: overview },
+    { id: "tools", label: "Tools", count: s.tools.length, body: h("div", {}, s.tools.length ? filter : null, h("div", {}, empty), s.tools.length ? toolList : h("p", { class: "hint" }, "This server offers no tools.")) },
+    { id: "resources", label: "Resources", count: s.resources.length, body: h("div", { class: "card-list" }, ...(s.resources.length ? s.resources.map((r) => resourceCard(ctx, r)) : [h("p", { class: "hint" }, "This server offers no resources.")])) },
+    { id: "prompts", label: "Prompts", count: s.prompts.length, body: h("div", { class: "card-list" }, ...(s.prompts.length ? s.prompts.map((p) => promptCard(ctx, p)) : [h("p", { class: "hint" }, "This server offers no prompts.")])) },
+    {
+      id: "log",
+      label: "Log",
+      body: h(
+        "div",
+        {},
+        h("p", { class: "hint" }, "Every JSON-RPC message this page sent or received."),
+        h("div", { class: "row" }, copyButton("Copy log", () => json(logEntries)), h("button", { type: "button", class: "small", onclick: () => { logEntries.length = 0; logBody.replaceChildren(); const c = document.getElementById("log-count"); if (c) c.textContent = "0"; } }, "Clear")),
+        logBody,
+      ),
+    },
+  ];
+
+  const bar = h("div", { class: "tabs", role: "tablist" });
+  const panels: HTMLElement[] = [];
+  const select = (id: string) => {
+    bar.querySelectorAll<HTMLButtonElement>("button").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tab === id)));
+    for (const p of panels) p.hidden = p.dataset.tab !== id;
+  };
+  for (const t of tabs) {
+    const countEl = t.id === "log" ? h("span", { class: "tab-count", id: "log-count" }, String(logEntries.length)) : t.count !== undefined ? h("span", { class: "tab-count" }, String(t.count)) : null;
+    bar.append(h("button", { type: "button", role: "tab", "data-tab": t.id, "aria-selected": "false", onclick: () => select(t.id) }, t.label, countEl));
+    const panel = h("div", { role: "tabpanel", "data-tab": t.id, hidden: true }, t.body);
+    panels.push(panel);
+  }
+  results.replaceChildren(
+    h("div", { class: "server-bar" }, h("strong", {}, s.serverName), h("span", { class: "muted" }, ` v${s.serverVersion}`), h("button", { type: "button", class: "link", onclick: disconnect }, "Disconnect")),
+    bar,
+    ...panels,
+  );
+  select(hint ? "tools" : "overview");
 }
 
 async function disconnect() {
@@ -296,7 +141,7 @@ async function disconnect() {
   await s?.close().catch(() => {});
 }
 
-async function connect(hint?: Sample["tryTool"]) {
+async function connect(hint?: Hint) {
   const check = validateServerUrl(urlInput.value);
   if (!check.ok) return showStatus("error", "Check the URL", check.reason);
 
@@ -304,13 +149,18 @@ async function connect(hint?: Sample["tryTool"]) {
   results.replaceChildren();
   logEntries.length = 0;
   logBody.replaceChildren();
+  testResults = undefined;
   showStatus("info", "Connecting…");
   try {
     await session?.close().catch(() => {});
     const token = tokenInput.value.trim() || undefined;
     session = await connectMcp({ url: check.url, token, onLog: addLog });
+    connectedUrl = check.url.href;
+    usesToken = token !== undefined;
+    findings = lintTools(session.tools);
     showStatus("ok", `Connected to ${session.serverName} v${session.serverVersion}`);
-    renderSession(session, check.url.href, token !== undefined, hint);
+    renderTabs(session, hint);
+    document.querySelector<HTMLDetailsElement>(".samples")?.removeAttribute("open");
   } catch (err) {
     session = undefined;
     showStatus("info", "Connection failed. Working out why…");
@@ -344,25 +194,31 @@ function sampleCard(sample: Sample): HTMLElement {
 
 app.append(
   h(
-    "section",
-    { class: "samples" },
-    h("h2", {}, "Try a public server"),
-    h("p", { class: "hint" }, "No sign-in needed. Press Try it to connect and open an example call. Your browser talks to these servers directly, and each is run by a third party."),
-    h("ul", {}, ...SAMPLES.map(sampleCard)),
+    "header",
+    { class: "top" },
+    h("h1", {}, "MCP Test Bench"),
+    h("p", { class: "lede" }, "Connect to any MCP server from your browser. See if it is healthy, whether an AI agent can read it well, and try every tool. No sign-up, no install."),
+    h("p", { class: "chips" }, h("span", {}, "Runs in your browser"), h("span", {}, "No backend, no tracking"), h("span", {}, "Token stays in memory")),
   ),
-  h("h2", {}, "Test your own server"),
   h(
     "form",
     { class: "connect", onsubmit: (e) => { e.preventDefault(); void connect(); } },
-    h("label", {}, "Server URL (Streamable HTTP)", urlInput),
-    h("label", {}, "Bearer token (optional)", tokenInput),
-    connectBtn,
+    h("div", { class: "connect-row" }, h("label", {}, "Server URL (Streamable HTTP)", urlInput), h("label", {}, "Bearer token", tokenInput), connectBtn),
+  ),
+  status,
+  results,
+  h(
+    "details",
+    { class: "samples", open: true },
+    h("summary", {}, h("strong", {}, "No server handy? Try a public one")),
+    h("p", { class: "hint" }, "No sign-in needed. Try it connects and opens an example call. Your browser talks to these servers directly, and each is run by a third party."),
+    h("ul", {}, ...SAMPLES.map(sampleCard)),
   ),
   h(
     "details",
     { class: "help" },
-    h("summary", {}, "Can't connect?"),
-    h("p", {}, "Your server must allow requests from web pages (CORS). It needs to:"),
+    h("summary", {}, "Can't connect? What your server must allow"),
+    h("p", {}, "A web page can only call a server that allows it (CORS). Your server needs to:"),
     h(
       "ul",
       {},
@@ -372,18 +228,5 @@ app.append(
     ),
     h("p", {}, "Servers on ", h("code", {}, "http://localhost"), " work too, once they send those headers. Remote servers must use https."),
   ),
-  status,
-  results,
-  h(
-    "details",
-    { class: "log" },
-    h("summary", {}, "Raw request / response log"),
-    h("button", { type: "button", class: "link", onclick: () => { logEntries.length = 0; logBody.replaceChildren(); } }, "Clear log"),
-    logBody,
-  ),
-  h(
-    "footer",
-    {},
-    "No analytics, no cookies, no storage, no third-party scripts. The token stays in this tab's memory.",
-  ),
+  h("footer", {}, "No analytics, no cookies, no storage, no third-party scripts. Built by ", h("a", { href: "https://jovylle.com", rel: "noopener" }, "Jovylle"), ". ", h("a", { href: "https://github.com/jovylle/mcp-test-bench", rel: "noopener" }, "Source on GitHub"), "."),
 );

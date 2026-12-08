@@ -10,11 +10,18 @@ Test your MCP server in the browser. Paste the URL of an MCP server, connect, an
 - A strict Content-Security-Policy limits the page to its own files. It can connect to `https:` servers, and to `http:` only on localhost.
 - `?url=` fills in the URL field. It never connects on its own.
 
-## What it checks
+## What it does
 
-After a connection the page shows a health check: a verdict (healthy, partial, authentication required, blocked by CORS, unreachable), the time of each step (initialize, ping, list), the protocol version, the server's capabilities and whether it uses sessions. It also gives copy-paste config for Claude Code, Cursor, VS Code and Windsurf, with a `YOUR_TOKEN` placeholder and never your real token.
+Live at https://mcp-test.uft1.com. After you connect it gives you:
 
-When the browser blocks a request, the page sends one more request that skips the CORS check. If that gets through, the server is reachable and the real problem is CORS. If it fails too, the server cannot be reached at all.
+- **Health.** A verdict (healthy, partial, authentication required, blocked by CORS, unreachable), the time of each step (initialize, ping, list), the protocol version, capabilities and whether the server uses sessions.
+- **Tool definition checks.** What an AI agent sees when it reads the server: missing or very long descriptions, undocumented parameters, bad names, schemas that use `oneOf` or deep nesting, and missing `readOnlyHint` or `destructiveHint` annotations. It also estimates the tokens needed to load every tool definition. No AI model is involved, so no key is needed and nothing leaves your browser.
+- **Try every safe tool.** Calls each tool marked `readOnlyHint: true` once, with made-up sample inputs, and reports pass, fail and time. Tools not marked read-only are never called.
+- **Tool forms** generated from each tool's JSON Schema, with a confirmation before any tool that is not marked read-only, a readable result view, and "Copy as curl" for any call.
+- **A real CORS diagnosis.** When the browser blocks a request, the page sends one more request that skips the CORS check. If it gets through, the server is reachable and the problem is CORS. If it fails too, the server cannot be reached.
+- **Copy-paste setup** for Claude Code, Cursor, VS Code and Windsurf, with a `YOUR_TOKEN` placeholder and never your real token.
+- **A Markdown report** you can paste into a bug report. It has no token and no tool output beyond a short preview.
+- **Sample servers** you can try in one click: DeepWiki, Microsoft Learn, GitMCP and Cloudflare Docs. They are third-party services, so a call goes from your browser straight to them. The list is in `src/samples.ts`.
 
 ## Run it
 
@@ -28,9 +35,7 @@ npm run smoke    # node check against a running MCP server
 
 `dist/` is plain static files. Any static host can serve it.
 
-### Try it without a server of your own
-
-The page lists public servers that need no sign-in, with a one-click "Try it" that connects and opens an example call: DeepWiki, Microsoft Learn, GitMCP and Cloudflare Docs. They are third-party services, so a call goes from the visitor's browser straight to them. The list is in `src/samples.ts`.
+### Test against a local server
 
 To test against a local server, `silly-mcp` works (`npm start` there serves `http://localhost:3000/mcp` and sends CORS headers). `npm run smoke` connects to that URL, lists the tools and calls `magic_8ball`. Set `MCP_URL` to point the smoke test at another server.
 
