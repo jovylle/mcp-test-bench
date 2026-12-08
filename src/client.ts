@@ -9,7 +9,19 @@ export interface LogEntry {
   message: JSONRPCMessage;
 }
 
+export interface HealthReport {
+  initializeMs: number;
+  /** Undefined when the server rejected ping. */
+  pingMs?: number;
+  pingError?: string;
+  listMs: number;
+  protocolVersion?: string;
+  sessionId?: string;
+  capabilities: string[];
+}
+
 export interface Session {
+  health: HealthReport;
   client: Client;
   serverName: string;
   serverVersion: string;
@@ -63,11 +75,24 @@ export async function connectMcp(opts: ConnectOptions): Promise<Session> {
     { name: "mcp-test-bench", version: "0.1.0" },
     { capabilities: {}, jsonSchemaValidator: new CfWorkerJsonSchemaValidator() },
   );
+  const t0 = performance.now();
   await client.connect(transport);
+  const initializeMs = performance.now() - t0;
+
+  let pingMs: number | undefined;
+  let pingError: string | undefined;
+  const t1 = performance.now();
+  try {
+    await client.ping();
+    pingMs = performance.now() - t1;
+  } catch (err) {
+    pingError = err instanceof Error ? err.message : String(err);
+  }
 
   const caps = client.getServerCapabilities() ?? {};
   const info = client.getServerVersion();
 
+  const t2 = performance.now();
   const tools = caps.tools
     ? await listAll(async (cursor) => {
         const r = await client.listTools(cursor ? { cursor } : undefined);
@@ -87,7 +112,18 @@ export async function connectMcp(opts: ConnectOptions): Promise<Session> {
       })
     : [];
 
+  const listMs = performance.now() - t2;
+
   return {
+    health: {
+      initializeMs,
+      ...(pingMs !== undefined ? { pingMs } : {}),
+      ...(pingError !== undefined ? { pingError } : {}),
+      listMs,
+      ...(transport.protocolVersion ? { protocolVersion: transport.protocolVersion } : {}),
+      ...(transport.sessionId ? { sessionId: transport.sessionId } : {}),
+      capabilities: Object.keys(caps),
+    },
     client,
     serverName: info?.name ?? "(unnamed server)",
     serverVersion: info?.version ?? "?",

@@ -10,6 +10,12 @@ Test your MCP server in the browser. Paste the URL of an MCP server, connect, an
 - A strict Content-Security-Policy limits the page to its own files. It can connect to `https:` servers, and to `http:` only on localhost.
 - `?url=` fills in the URL field. It never connects on its own.
 
+## What it checks
+
+After a connection the page shows a health check: a verdict (healthy, partial, authentication required, blocked by CORS, unreachable), the time of each step (initialize, ping, list), the protocol version, the server's capabilities and whether it uses sessions. It also gives copy-paste config for Claude Code, Cursor, VS Code and Windsurf, with a `YOUR_TOKEN` placeholder and never your real token.
+
+When the browser blocks a request, the page sends one more request that skips the CORS check. If that gets through, the server is reachable and the real problem is CORS. If it fails too, the server cannot be reached at all.
+
 ## Run it
 
 ```sh

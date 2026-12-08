@@ -41,3 +41,14 @@ footer { margin-top: 2rem; font-size: 0.85rem; opacity: 0.7; }
 .sample code { font-size: 0.8rem; word-break: break-all; }
 .help { margin: 0.5rem 0; }
 h2 { margin-bottom: 0.3rem; }
+
+.health table { border-collapse: collapse; width: 100%; margin-top: 0.4rem; }
+.health th, .health td { text-align: left; padding: 0.25rem 0.5rem; border-bottom: 1px solid rgba(127, 127, 127, 0.25); font-size: 0.92rem; }
+.health th { width: 8rem; font-weight: 600; }
+.verdict { font-weight: 700; padding: 0.1rem 0.6rem; border-radius: 99px; border: 1px solid currentColor; }
+.verdict.healthy { color: #16a34a; }
+.verdict.partial, .verdict.auth { color: #b45309; }
+.verdict.cors, .verdict.down { color: #dc2626; }
+.snippet { margin: 0.6rem 0; }
+.snippet-head { display: flex; gap: 0.5rem; align-items: center; }
+.snippet-head button { margin-left: auto; padding: 0.15rem 0.6rem; }

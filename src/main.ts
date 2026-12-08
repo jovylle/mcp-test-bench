@@ -2,6 +2,9 @@ import "./style.css";
 import { h, json } from "./dom";
 import { validateServerUrl } from "./url";
 import { classifyError } from "./errors";
+import { classifyAndDiagnose } from "./diagnose";
+import { formatMs, verdictForConnected, verdictForFailure } from "./health";
+import { clientSnippets } from "./snippets";
 import { connectMcp, type LogEntry, type Session } from "./client";
 import { buildArguments, schemaToForm, type Field, type FormModel } from "./schema";
 import { badgesFor, needsConfirmation } from "./tool-meta";
@@ -226,16 +229,62 @@ function promptCard(p: Prompt): HTMLElement {
   return h("details", { class: "card" }, h("summary", {}, h("strong", {}, p.name)), p.description ? h("p", { class: "desc" }, p.description) : null, form, output);
 }
 
+function healthPanel(s: Session): HTMLElement {
+  const v = verdictForConnected(s.tools.length, s.health.pingMs === undefined);
+  const row = (step: string, result: string) => h("tr", {}, h("th", { scope: "row" }, step), h("td", {}, result));
+  return h(
+    "section",
+    { class: "health" },
+    h("h2", {}, "Health check"),
+    h("p", {}, h("span", { class: `verdict ${v.verdict}` }, v.label), ` ${v.detail}`),
+    h(
+      "table",
+      {},
+      row("initialize", `${formatMs(s.health.initializeMs)}${s.health.protocolVersion ? `, protocol ${s.health.protocolVersion}` : ""}`),
+      row("ping", s.health.pingMs !== undefined ? formatMs(s.health.pingMs) : `failed: ${s.health.pingError ?? "no reply"}`),
+      row("list", `${formatMs(s.health.listMs)}, ${s.tools.length} tools, ${s.resources.length} resources, ${s.prompts.length} prompts`),
+      row("capabilities", s.health.capabilities.join(", ") || "none declared"),
+      row("session", s.health.sessionId ? "the server uses sessions" : "stateless (no session id)"),
+    ),
+  );
+}
+
+function snippetsPanel(s: Session, url: string, usesToken: boolean): HTMLElement {
+  return h(
+    "details",
+    { class: "card" },
+    h("summary", {}, h("strong", {}, "Use this server in your client")),
+    usesToken ? h("p", { class: "hint" }, "Your token is not included. Replace YOUR_TOKEN.") : null,
+    ...clientSnippets(s.serverName, url, usesToken).map((sn) => {
+      const copy = h("button", {
+        type: "button",
+        onclick: async () => {
+          try {
+            await navigator.clipboard.writeText(sn.text);
+            copy.textContent = "Copied";
+          } catch {
+            copy.textContent = "Select and copy by hand";
+          }
+          setTimeout(() => (copy.textContent = "Copy"), 1500);
+        },
+      }, "Copy");
+      return h("div", { class: "snippet" }, h("div", { class: "snippet-head" }, h("strong", {}, sn.label), h("small", {}, ` ${sn.hint}`), copy), h("pre", {}, sn.text));
+    }),
+  );
+}
+
 function section(title: string, items: HTMLElement[], emptyText: string): HTMLElement {
   return h("section", {}, h("h2", {}, `${title} (${items.length})`), ...(items.length ? items : [h("p", { class: "hint" }, emptyText)]));
 }
 
-function renderSession(s: Session, hint?: Sample["tryTool"]) {
+function renderSession(s: Session, url: string, usesToken: boolean, hint?: Sample["tryTool"]) {
   results.replaceChildren(
     h("div", { class: "server" }, h("strong", {}, s.serverName), h("span", {}, ` v${s.serverVersion}`), h("button", { type: "button", class: "link", onclick: disconnect }, "Disconnect")),
+    healthPanel(s),
     section("Tools", s.tools.map((t) => toolCard(t, hint)), "This server offers no tools."),
     section("Resources", s.resources.map(resourceCard), "This server offers no resources."),
     section("Prompts", s.prompts.map(promptCard), "This server offers no prompts."),
+    snippetsPanel(s, url, usesToken),
   );
 }
 
@@ -258,13 +307,16 @@ async function connect(hint?: Sample["tryTool"]) {
   showStatus("info", "Connecting…");
   try {
     await session?.close().catch(() => {});
-    session = await connectMcp({ url: check.url, token: tokenInput.value.trim() || undefined, onLog: addLog });
+    const token = tokenInput.value.trim() || undefined;
+    session = await connectMcp({ url: check.url, token, onLog: addLog });
     showStatus("ok", `Connected to ${session.serverName} v${session.serverVersion}`);
-    renderSession(session, hint);
+    renderSession(session, check.url.href, token !== undefined, hint);
   } catch (err) {
     session = undefined;
-    const c = classifyError(err);
-    showStatus("error", c.title, c.message);
+    showStatus("info", "Connection failed. Working out why…");
+    const c = await classifyAndDiagnose(err, check.url);
+    const label = verdictForFailure(c.kind).label;
+    showStatus("error", c.title === label ? label : `${label}: ${c.title}`, c.message);
   } finally {
     connectBtn.disabled = false;
   }
