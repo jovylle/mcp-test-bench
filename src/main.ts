@@ -211,7 +211,7 @@ app.append(
     "details",
     { class: "samples", open: true },
     h("summary", {}, h("strong", {}, "No server handy? Try a public one")),
-    h("p", { class: "hint" }, "No sign-in needed. Try it connects and opens an example call. Your browser talks to these servers directly, and each is run by a third party."),
+    h("p", { class: "hint" }, "No sign-in needed. Press Try it to connect and open an example call. Your browser talks to these servers directly, and each is run by a third party."),
     h("ul", {}, ...SAMPLES.map(sampleCard)),
   ),
   h(
